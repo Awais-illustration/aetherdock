@@ -18,6 +18,22 @@
 
 ---
 
+## Preview
+
+<p align="center">
+  <img src="screenshots/liquid-refraction-wave.jpg" width="100%" alt="AetherDock — Liquid glass refraction & wavy squircle lens" />
+</p>
+
+| Light Mode (Hover & Oxygen Bubbles) | Dark Mode (Translucent Glass) |
+| :---: | :---: |
+| <img src="screenshots/light-mode-hover.png" width="100%" alt="AetherDock Light Mode with hover tooltip and oxygen bubbles" /> | <img src="screenshots/dark-mode.png" width="100%" alt="AetherDock Dark Mode" /> |
+
+<p align="center">
+  <img src="screenshots/light-mode-clean.png" width="88%" alt="AetherDock Light Mode clean idle state" />
+</p>
+
+---
+
 ## Overview
 
 **AetherDock** brings luminous, fluid liquid-glass aesthetics and spring-based motion physics to Linux desktops. Unlike heavy Electron or web-based docks, AetherDock compiles to a tiny **~83 KB native C binary** powered directly by **X11 + EGL + OpenGL ES 2.0**, delivering smooth 60 FPS animations with minimal CPU and memory footprint.
