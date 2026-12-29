@@ -1,0 +1,10 @@
+# Compiled binaries & build artifacts
+aetherdock
+liquid-glass-dock
+dist/
+*.o
+
+# Generated per-user runtime cache & config
+assets/
+__pycache__/
+*.pyc

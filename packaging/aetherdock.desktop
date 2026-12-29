@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=AetherDock
+GenericName=Desktop Dock
+Comment=iOS-inspired liquid glass dock with squash-and-stretch physics for Linux — by Awais Ali
+Exec=aetherdock
+Icon=aetherdock
+Terminal=false
+Categories=Utility;DesktopSettings;
+Keywords=dock;launcher;glass;aetherdock;plank;
+StartupNotify=false
