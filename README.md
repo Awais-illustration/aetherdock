@@ -5,14 +5,15 @@
 <h1 align="center">AetherDock</h1>
 
 <p align="center">
-  <strong>An iOS-inspired liquid glass dock for Linux (X11) — built with C, OpenGL ES 2.0, and custom GLSL shaders.</strong><br/>
+  <strong>An iOS-inspired liquid glass dock for Linux (X11) &amp; Windows (10/11) — built with C, OpenGL ES / OpenGL, and custom GLSL shaders.</strong><br/>
   A fun open-source desktop project by <strong>Awais Ali</strong>.
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Language-C11-00599C?style=flat-square&logo=c&logoColor=white" alt="C11" />
-  <img src="https://img.shields.io/badge/Graphics-OpenGL%20ES%202.0%20%2F%20GLSL-5586A4?style=flat-square&logo=opengl&logoColor=white" alt="OpenGL ES 2.0" />
+  <img src="https://img.shields.io/badge/Graphics-OpenGL%20ES%20%2F%20OpenGL%20%2F%20GLSL-5586A4?style=flat-square&logo=opengl&logoColor=white" alt="OpenGL ES / OpenGL / GLSL" />
   <img src="https://img.shields.io/badge/Platform-Linux%20(X11)-FCC624?style=flat-square&logo=linux&logoColor=black" alt="Linux X11" />
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?style=flat-square&logo=windows&logoColor=white" alt="Windows 10/11" />
   <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License" />
 </p>
 
@@ -36,9 +37,10 @@
 
 ## Overview
 
-**AetherDock** brings luminous, fluid liquid-glass aesthetics and spring-based motion physics to Linux desktops. Unlike heavy Electron or web-based docks, AetherDock compiles to a tiny **~83 KB native C binary** powered directly by **X11 + EGL + OpenGL ES 2.0**, delivering smooth 60 FPS animations with minimal CPU and memory footprint.
+**AetherDock** brings luminous, fluid liquid-glass aesthetics and spring-based motion physics to **Linux (X11) and Windows (10/11)** desktops. Unlike heavy Electron or web-based docks, AetherDock compiles to a tiny **native C binary** powered directly by **OpenGL ES 2.0 (Linux)** and **Win32 + DWM + OpenGL (Windows)**, delivering smooth 60 FPS animations with minimal CPU and memory footprint.
 
-It works out of the box across popular Linux distributions (Linux Mint, Ubuntu, Debian, Fedora, Arch, Pop!_OS, etc.) on **X11 sessions**. On first run, it automatically detects and pins the 7 universal core apps installed on your system: **Files, Browser, Terminal, Text Editor, Software Manager, Settings, and Trash**.
+- **Linux (X11):** Ready-to-install `.deb` package and `./install.sh` script for Linux Mint, Ubuntu, Debian, Fedora, Arch, Pop!_OS, and more. On first run, it automatically detects and pins the 7 universal core apps: **Files, Browser, Terminal, Text Editor, Software Manager, Settings, and Trash**.
+- **Windows (10/11):** Native Win32 + DWM + OpenGL source port in [`windows/`](windows/README_WINDOWS.md) with 4-edge positioning, auto-hide, squash-and-stretch spring physics, and a one-click startup script.
 
 ---
 
