@@ -81,11 +81,19 @@ typedef struct {
 } ContextMenu;
 
 enum {
+    POS_BOTTOM = 0,
+    POS_TOP,
+    POS_LEFT,
+    POS_RIGHT
+};
+
+enum {
     ACT_OPEN_FOCUS = 1,
     ACT_PIN_TOGGLE,
     ACT_THEME_CLEAR,
     ACT_THEME_DARK,
     ACT_THEME_AURORA,
+    ACT_CYCLE_POS,
     ACT_TOGGLE_BADGES,
     ACT_TOGGLE_AUTOHIDE,
     ACT_RELOAD_ICONS,
@@ -771,10 +779,18 @@ static void sync_running_windows(Display *dpy, Window root, Window self_win,
     *icon_count = widx;
 }
 
-static void load_settings(const char *path, int *theme, int *show_badges, int *autohide) {
+static const char *pos_menu_label(int pos) {
+    if (pos == POS_TOP)   return "Position: Top";
+    if (pos == POS_LEFT)  return "Position: Left";
+    if (pos == POS_RIGHT) return "Position: Right";
+    return "Position: Bottom";
+}
+
+static void load_settings(const char *path, int *theme, int *show_badges, int *autohide, int *pos) {
     *theme = 0;
-    *show_badges = 0; /* clean by default — no fake numbers */
+    *show_badges = 0;
     *autohide = 0;
+    *pos = POS_BOTTOM;
     FILE *fp = fopen(path, "r");
     if (!fp) return;
     char line[128];
@@ -783,14 +799,16 @@ static void load_settings(const char *path, int *theme, int *show_badges, int *a
         if (sscanf(line, "theme=%d", &val) == 1) *theme = (val >= 0 && val <= 2) ? val : 0;
         else if (sscanf(line, "show_badges=%d", &val) == 1) *show_badges = val ? 1 : 0;
         else if (sscanf(line, "autohide=%d", &val) == 1) *autohide = val ? 1 : 0;
+        else if (sscanf(line, "position=%d", &val) == 1) *pos = (val >= 0 && val <= 3) ? val : POS_BOTTOM;
     }
     fclose(fp);
 }
 
-static void save_settings(const char *path, int theme, int show_badges, int autohide) {
+static void save_settings(const char *path, int theme, int show_badges, int autohide, int pos) {
     FILE *fp = fopen(path, "w");
     if (!fp) return;
-    fprintf(fp, "theme=%d\nshow_badges=%d\nautohide=%d\n", theme, show_badges ? 1 : 0, autohide ? 1 : 0);
+    fprintf(fp, "theme=%d\nshow_badges=%d\nautohide=%d\nposition=%d\n",
+            theme, show_badges ? 1 : 0, autohide ? 1 : 0, pos);
     fclose(fp);
 }
 
@@ -817,16 +835,46 @@ static void set_dock_window_hints(Display *dpy, Window win) {
     XStoreName(dpy, win, "AetherDock");
 }
 
-static void update_input_region(Display *dpy, Window win,
+/*
+ * When hidden == 1 (auto-hide engaged), shrink the XFixes input region to a razor-thin
+ * 2px strip right on the screen edge so users can click bottom/top/side buttons freely.
+ */
+static void update_input_region(Display *dpy, Window win, int win_w, int win_h, int pos,
                                 float pill_x, float pill_y, float pill_w, float pill_h,
-                                const ContextMenu *menu) {
+                                int hidden, const ContextMenu *menu) {
     XRectangle rects[2];
     int count = 0;
-    rects[count].x = (short)(pill_x - 24.0f);
-    rects[count].y = (short)(pill_y - 36.0f);
-    rects[count].width = (unsigned short)(pill_w + 48.0f);
-    rects[count].height = (unsigned short)(pill_h + 54.0f);
-    count++;
+
+    if (hidden) {
+        if (pos == POS_BOTTOM) {
+            rects[count].x = (short)clampf(pill_x, 0.0f, (float)win_w);
+            rects[count].y = (short)(win_h - 2);
+            rects[count].width = (unsigned short)clampf(pill_w, 60.0f, (float)win_w);
+            rects[count].height = 2;
+        } else if (pos == POS_TOP) {
+            rects[count].x = (short)clampf(pill_x, 0.0f, (float)win_w);
+            rects[count].y = 0;
+            rects[count].width = (unsigned short)clampf(pill_w, 60.0f, (float)win_w);
+            rects[count].height = 2;
+        } else if (pos == POS_LEFT) {
+            rects[count].x = 0;
+            rects[count].y = (short)clampf(pill_y, 0.0f, (float)win_h);
+            rects[count].width = 2;
+            rects[count].height = (unsigned short)clampf(pill_h, 60.0f, (float)win_h);
+        } else {
+            rects[count].x = (short)(win_w - 2);
+            rects[count].y = (short)clampf(pill_y, 0.0f, (float)win_h);
+            rects[count].width = 2;
+            rects[count].height = (unsigned short)clampf(pill_h, 60.0f, (float)win_h);
+        }
+        count++;
+    } else {
+        rects[count].x = (short)clampf(pill_x - 10.0f, 0.0f, (float)win_w);
+        rects[count].y = (short)clampf(pill_y - 12.0f, 0.0f, (float)win_h);
+        rects[count].width = (unsigned short)(pill_w + 20.0f);
+        rects[count].height = (unsigned short)(pill_h + 24.0f);
+        count++;
+    }
 
     if (menu && menu->open) {
         rects[count].x = (short)(menu->x - 6.0f);
@@ -876,8 +924,30 @@ static void reload_assets(RenderState *rs, DockIcon *icons, int icon_count) {
     }
 }
 
+static void place_menu_for_pos(ContextMenu *menu, int pos, float anchor_x, float anchor_y,
+                               float pill_cx, float pill_cy, float pill_w, float pill_h,
+                               float win_w, float win_h) {
+    if (pos == POS_BOTTOM) {
+        menu->x = clampf(anchor_x - menu->w * 0.5f, 12.0f, win_w - menu->w - 12.0f);
+        menu->y = (pill_cy - pill_h * 0.5f) - menu->h - 16.0f;
+    } else if (pos == POS_TOP) {
+        menu->x = clampf(anchor_x - menu->w * 0.5f, 12.0f, win_w - menu->w - 12.0f);
+        menu->y = (pill_cy + pill_h * 0.5f) + 16.0f;
+    } else if (pos == POS_LEFT) {
+        menu->x = (pill_cx + pill_w * 0.5f) + 16.0f;
+        menu->y = clampf(anchor_y - menu->h * 0.5f, 12.0f, win_h - menu->h - 12.0f);
+    } else {
+        menu->x = (pill_cx - pill_w * 0.5f) - menu->w - 16.0f;
+        menu->y = clampf(anchor_y - menu->h * 0.5f, 12.0f, win_h - menu->h - 12.0f);
+    }
+    menu->x = clampf(menu->x, 8.0f, win_w - menu->w - 8.0f);
+    menu->y = clampf(menu->y, 8.0f, win_h - menu->h - 8.0f);
+}
+
 static void open_icon_menu(ContextMenu *menu, DockIcon *icons, int icon_idx,
-                           float anchor_x, float pill_top_y, float win_w) {
+                           int pos, float anchor_x, float anchor_y,
+                           float pill_cx, float pill_cy, float pill_w, float pill_h,
+                           float win_w, float win_h) {
     DockIcon *ic = &icons[icon_idx];
     menu->open = 1;
     menu->icon_idx = icon_idx;
@@ -898,12 +968,12 @@ static void open_icon_menu(ContextMenu *menu, DockIcon *icons, int icon_idx,
     menu->w = 180.0f;
     menu->row_h = 30.0f;
     menu->h = menu->count * menu->row_h + 14.0f;
-    menu->x = clampf(anchor_x - menu->w * 0.5f, 12.0f, win_w - menu->w - 12.0f);
-    menu->y = pill_top_y - menu->h - 16.0f;
-    if (menu->y < 8.0f) menu->y = 8.0f;
+    place_menu_for_pos(menu, pos, anchor_x, anchor_y, pill_cx, pill_cy, pill_w, pill_h, win_w, win_h);
 }
 
-static void open_dock_menu(ContextMenu *menu, float anchor_x, float pill_top_y, float win_w,
+static void open_dock_menu(ContextMenu *menu, int pos, float anchor_x, float anchor_y,
+                           float pill_cx, float pill_cy, float pill_w, float pill_h,
+                           float win_w, float win_h,
                            int theme, int show_badges, int autohide) {
     menu->open = 1;
     menu->icon_idx = -1;
@@ -919,6 +989,9 @@ static void open_dock_menu(ContextMenu *menu, float anchor_x, float pill_top_y, 
     menu->labels[menu->count] = (theme == 2) ? "* Aurora Glass" : "  Aurora Glass";
     menu->actions[menu->count++] = ACT_THEME_AURORA;
 
+    menu->labels[menu->count] = pos_menu_label(pos);
+    menu->actions[menu->count++] = ACT_CYCLE_POS;
+
     menu->labels[menu->count] = autohide ? "Auto-hide: On" : "Auto-hide: Off";
     menu->actions[menu->count++] = ACT_TOGGLE_AUTOHIDE;
 
@@ -931,12 +1004,10 @@ static void open_dock_menu(ContextMenu *menu, float anchor_x, float pill_top_y, 
     menu->labels[menu->count] = "Quit Dock";
     menu->actions[menu->count++] = ACT_QUIT_DOCK;
 
-    menu->w = 186.0f;
+    menu->w = 188.0f;
     menu->row_h = 30.0f;
     menu->h = menu->count * menu->row_h + 14.0f;
-    menu->x = clampf(anchor_x - menu->w * 0.5f, 12.0f, win_w - menu->w - 12.0f);
-    menu->y = pill_top_y - menu->h - 16.0f;
-    if (menu->y < 8.0f) menu->y = 8.0f;
+    place_menu_for_pos(menu, pos, anchor_x, anchor_y, pill_cx, pill_cy, pill_w, pill_h, win_w, win_h);
 }
 
 static int count_pinned(const DockIcon *icons, int icon_count) {
@@ -953,6 +1024,43 @@ static float compute_slot_x(int idx, int icon_count, int pinned_count,
     float x = start_x + idx * step;
     if (has_div && idx >= pinned_count) x += div_gap;
     return x;
+}
+
+static void compute_dock_layout(int pos, int screen_w, int screen_h, float pill_thick,
+                                int *win_w, int *win_h, int *win_x, int *win_y,
+                                float *pill_cx, float *pill_cy) {
+    const int margin_edge = 8;
+    const int room_inward = 290;
+    const int room_shadow = 28;
+    if (pos == POS_BOTTOM) {
+        *win_w = (screen_w < 1420) ? screen_w : 1420;
+        *win_h = (int)ceilf(pill_thick + room_inward + room_shadow);
+        *win_x = (screen_w - *win_w) / 2;
+        *win_y = screen_h - *win_h;
+        *pill_cx = *win_w * 0.5f;
+        *pill_cy = *win_h - margin_edge - pill_thick * 0.5f;
+    } else if (pos == POS_TOP) {
+        *win_w = (screen_w < 1420) ? screen_w : 1420;
+        *win_h = (int)ceilf(pill_thick + room_inward + room_shadow);
+        *win_x = (screen_w - *win_w) / 2;
+        *win_y = 0;
+        *pill_cx = *win_w * 0.5f;
+        *pill_cy = margin_edge + pill_thick * 0.5f;
+    } else if (pos == POS_LEFT) {
+        *win_w = (int)ceilf(pill_thick + room_inward + room_shadow);
+        *win_h = (screen_h < 1040) ? screen_h : 1040;
+        *win_x = 0;
+        *win_y = (screen_h - *win_h) / 2;
+        *pill_cx = margin_edge + pill_thick * 0.5f;
+        *pill_cy = *win_h * 0.5f;
+    } else {
+        *win_w = (int)ceilf(pill_thick + room_inward + room_shadow);
+        *win_h = (screen_h < 1040) ? screen_h : 1040;
+        *win_x = screen_w - *win_w;
+        *win_y = (screen_h - *win_h) / 2;
+        *pill_cx = *win_w - margin_edge - pill_thick * 0.5f;
+        *pill_cy = *win_h * 0.5f;
+    }
 }
 
 int main(void) {
@@ -979,29 +1087,28 @@ int main(void) {
         return 1;
     }
 
-    /* Geometry constants (generous headroom for tooltips, menu & bounce) */
+    /* Load settings early so initial window starts at the exact saved edge */
+    int theme = 0, show_badges = 0, autohide = 0, dock_pos = POS_BOTTOM;
+    load_settings("assets/settings.conf", &theme, &show_badges, &autohide, &dock_pos);
+
+    /* Geometry constants */
     const float icon_base = 64.0f;
     const float icon_gap = 14.0f;
     const float step = icon_base + icon_gap;
     const float div_gap = 20.0f;
     const float pill_pad_x = 30.0f;
     const float pill_pad_y = 14.0f;
-    const float pill_h = icon_base + pill_pad_y * 2.0f;
-    const float pill_radius = pill_h * 0.42f;
+    const float pill_thick = icon_base + pill_pad_y * 2.0f;
+    const float pill_radius = pill_thick * 0.42f;
 
-    const int win_w = (screen_w < 1420) ? screen_w : 1420;
-    const int win_pad_top = 290; /* room for bounce, tooltips & right-click menu */
-    const int win_pad_bot = 36;
-    const int win_h = (int)ceilf(pill_h + win_pad_top + win_pad_bot);
-    const int win_x = (screen_w - win_w) / 2;
-    const int win_y = screen_h - win_h - 6;
+    int win_w = 0, win_h = 0, win_x = 0, win_y = 0;
+    float pill_cx = 0.0f, pill_cy = 0.0f;
+    compute_dock_layout(dock_pos, screen_w, screen_h, pill_thick,
+                        &win_w, &win_h, &win_x, &win_y, &pill_cx, &pill_cy);
 
-    const float pill_cx = win_w * 0.5f;
-    const float pill_cy = win_pad_top + pill_h * 0.5f;
-
-    /* Initial animated pill width */
-    float cur_pill_w = icon_count * icon_base + (icon_count - 1) * icon_gap + pill_pad_x * 2.0f;
-    float pill_w_v = 0.0f;
+    /* Initial animated pill length along the main axis */
+    float cur_pill_len = icon_count * icon_base + (icon_count - 1) * icon_gap + pill_pad_x * 2.0f;
+    float pill_len_v = 0.0f;
 
     /* 32-bit ARGB TrueColor visual */
     XVisualInfo vinfo;
@@ -1090,12 +1197,9 @@ int main(void) {
     sync_running_windows(dpy, root, win, icons, &icon_count, apps_db, app_count);
 
     int running = 1;
-    int show_badges = 0;
-    int theme = 0;
-    int autohide = 0;
-    load_settings("assets/settings.conf", &theme, &show_badges, &autohide);
-    float hide_y = 0.0f, hide_y_v = 0.0f;
-    int last_win_y = win_y;
+    float hide_off = 0.0f, hide_off_v = 0.0f;
+    int last_shape_hidden = -1;
+    int last_shape_pos = -1;
     ContextMenu menu;
     memset(&menu, 0, sizeof(menu));
 
@@ -1208,19 +1312,29 @@ int main(void) {
                     running = 0;
                 } else if (ks == XK_1) {
                     theme = 0;
-                    save_settings("assets/settings.conf", theme, show_badges, autohide);
+                    save_settings("assets/settings.conf", theme, show_badges, autohide, dock_pos);
                 } else if (ks == XK_2) {
                     theme = 1;
-                    save_settings("assets/settings.conf", theme, show_badges, autohide);
+                    save_settings("assets/settings.conf", theme, show_badges, autohide, dock_pos);
                 } else if (ks == XK_3) {
                     theme = 2;
-                    save_settings("assets/settings.conf", theme, show_badges, autohide);
+                    save_settings("assets/settings.conf", theme, show_badges, autohide, dock_pos);
+                } else if (ks == XK_p || ks == XK_P) {
+                    dock_pos = (dock_pos + 1) % 4;
+                    compute_dock_layout(dock_pos, screen_w, screen_h, pill_thick,
+                                        &win_w, &win_h, &win_x, &win_y, &pill_cx, &pill_cy);
+                    XMoveResizeWindow(dpy, win, win_x, win_y, (unsigned int)win_w, (unsigned int)win_h);
+                    XFlush(dpy);
+                    last_shape_pos = -1;
+                    hide_off = 0.0f;
+                    hide_off_v = 0.0f;
+                    save_settings("assets/settings.conf", theme, show_badges, autohide, dock_pos);
                 } else if (ks == XK_b || ks == XK_B) {
                     show_badges = !show_badges;
-                    save_settings("assets/settings.conf", theme, show_badges, autohide);
+                    save_settings("assets/settings.conf", theme, show_badges, autohide, dock_pos);
                 } else if (ks == XK_h || ks == XK_H) {
                     autohide = !autohide;
-                    save_settings("assets/settings.conf", theme, show_badges, autohide);
+                    save_settings("assets/settings.conf", theme, show_badges, autohide, dock_pos);
                 } else if (ks == XK_r || ks == XK_R) {
                     reload_assets(&rs, icons, icon_count);
                 }
@@ -1245,16 +1359,19 @@ int main(void) {
                 }
 
                 if (drag_idx >= 0) {
-                    if (fabsf(cursor_x - drag_start_x) > 8.0f) drag_moved = 1;
-                    icons[drag_idx].drag_x = cursor_x;
+                    int is_v = (dock_pos == POS_LEFT || dock_pos == POS_RIGHT);
+                    float c_main = is_v ? cursor_y : cursor_x;
+                    float p_center = is_v ? pill_cy : pill_cx;
+                    if (fabsf(c_main - drag_start_x) > 8.0f) drag_moved = 1;
+                    icons[drag_idx].drag_x = c_main;
 
                     int pinned_cnt = count_pinned(icons, icon_count);
                     if (icons[drag_idx].pinned && pinned_cnt > 1) {
                         int best_slot = drag_idx;
                         float best_d = 9999.0f;
                         for (int k = 0; k < pinned_cnt; k++) {
-                            float sx = compute_slot_x(k, icon_count, pinned_cnt, pill_cx, step, div_gap);
-                            float d = fabsf(cursor_x - sx);
+                            float s = compute_slot_x(k, icon_count, pinned_cnt, p_center, step, div_gap);
+                            float d = fabsf(c_main - s);
                             if (d < best_d) {
                                 best_d = d;
                                 best_slot = k;
@@ -1308,19 +1425,29 @@ int main(void) {
                                 save_pinned_config("assets/pinned.conf", icons, icon_count);
                             } else if (act == ACT_THEME_CLEAR) {
                                 theme = 0;
-                                save_settings("assets/settings.conf", theme, show_badges, autohide);
+                                save_settings("assets/settings.conf", theme, show_badges, autohide, dock_pos);
                             } else if (act == ACT_THEME_DARK) {
                                 theme = 1;
-                                save_settings("assets/settings.conf", theme, show_badges, autohide);
+                                save_settings("assets/settings.conf", theme, show_badges, autohide, dock_pos);
                             } else if (act == ACT_THEME_AURORA) {
                                 theme = 2;
-                                save_settings("assets/settings.conf", theme, show_badges, autohide);
+                                save_settings("assets/settings.conf", theme, show_badges, autohide, dock_pos);
+                            } else if (act == ACT_CYCLE_POS) {
+                                dock_pos = (dock_pos + 1) % 4;
+                                compute_dock_layout(dock_pos, screen_w, screen_h, pill_thick,
+                                                    &win_w, &win_h, &win_x, &win_y, &pill_cx, &pill_cy);
+                                XMoveResizeWindow(dpy, win, win_x, win_y, (unsigned int)win_w, (unsigned int)win_h);
+                                XFlush(dpy);
+                                last_shape_pos = -1;
+                                hide_off = 0.0f;
+                                hide_off_v = 0.0f;
+                                save_settings("assets/settings.conf", theme, show_badges, autohide, dock_pos);
                             } else if (act == ACT_TOGGLE_BADGES) {
                                 show_badges = !show_badges;
-                                save_settings("assets/settings.conf", theme, show_badges, autohide);
+                                save_settings("assets/settings.conf", theme, show_badges, autohide, dock_pos);
                             } else if (act == ACT_TOGGLE_AUTOHIDE) {
                                 autohide = !autohide;
-                                save_settings("assets/settings.conf", theme, show_badges, autohide);
+                                save_settings("assets/settings.conf", theme, show_badges, autohide, dock_pos);
                             } else if (act == ACT_RELOAD_ICONS) {
                                 refresh_theme_icons(&rs, icons, icon_count);
                             } else if (act == ACT_CLOSE_APP && ic && ic->xwin) {
@@ -1334,26 +1461,34 @@ int main(void) {
                     continue;
                 }
 
-                /* Hit-test dock icons */
+                /* Hit-test dock icons (horizontal or vertical) */
+                int is_v = (dock_pos == POS_LEFT || dock_pos == POS_RIGHT);
+                float cur_pw = is_v ? pill_thick : cur_pill_len;
+                float cur_ph = is_v ? cur_pill_len : pill_thick;
                 int hit = -1;
                 float best_d = 9999.0f;
                 for (int i = 0; i < icon_count; i++) {
-                    float ix = compute_slot_x(i, icon_count, pinned_cnt, pill_cx, step, div_gap) + icons[i].ox;
-                    float iy = pill_cy + icons[i].oy;
-                    float dx = fabsf(mx - ix);
-                    float dy = fabsf(my - iy);
-                    if (dx < icon_base * 0.62f && dy < icon_base * 0.72f && dx < best_d) {
-                        best_d = dx;
+                    float slot = compute_slot_x(i, icon_count, pinned_cnt, is_v ? pill_cy : pill_cx, step, div_gap);
+                    float ix = is_v ? (pill_cx + icons[i].ox) : (slot + icons[i].ox);
+                    float iy = is_v ? (slot + icons[i].oy) : (pill_cy + icons[i].oy);
+                    float d_main = is_v ? fabsf(my - iy) : fabsf(mx - ix);
+                    float d_cross = is_v ? fabsf(mx - ix) : fabsf(my - iy);
+                    if (d_main < icon_base * 0.62f && d_cross < icon_base * 0.72f && d_main < best_d) {
+                        best_d = d_main;
                         hit = i;
                     }
                 }
 
                 if (ev.xbutton.button == Button3) {
                     if (hit >= 0) {
-                        float ix = compute_slot_x(hit, icon_count, pinned_cnt, pill_cx, step, div_gap) + icons[hit].ox;
-                        open_icon_menu(&menu, icons, hit, ix, pill_cy - pill_h * 0.5f, (float)win_w);
+                        float slot = compute_slot_x(hit, icon_count, pinned_cnt, is_v ? pill_cy : pill_cx, step, div_gap);
+                        float ix = is_v ? (pill_cx + icons[hit].ox) : (slot + icons[hit].ox);
+                        float iy = is_v ? (slot + icons[hit].oy) : (pill_cy + icons[hit].oy);
+                        open_icon_menu(&menu, icons, hit, dock_pos, ix, iy,
+                                       pill_cx, pill_cy, cur_pw, cur_ph, (float)win_w, (float)win_h);
                     } else {
-                        open_dock_menu(&menu, mx, pill_cy - pill_h * 0.5f, (float)win_w,
+                        open_dock_menu(&menu, dock_pos, mx, my,
+                                       pill_cx, pill_cy, cur_pw, cur_ph, (float)win_w, (float)win_h,
                                        theme, show_badges, autohide);
                     }
                     continue;
@@ -1361,13 +1496,14 @@ int main(void) {
 
                 if (ev.xbutton.button == Button1 && hit >= 0) {
                     drag_idx = hit;
-                    drag_start_x = mx;
+                    drag_start_x = is_v ? my : mx;
                     drag_moved = 0;
                     icons[hit].dragging = 1;
-                    icons[hit].drag_x = mx;
+                    icons[hit].drag_x = is_v ? my : mx;
                     icons[hit].sx_v += 5.5f;
                     icons[hit].sy_v -= 5.0f;
-                    icons[hit].oy_v += 180.0f;
+                    if (is_v) icons[hit].ox_v += (dock_pos == POS_LEFT) ? -180.0f : 180.0f;
+                    else      icons[hit].oy_v += (dock_pos == POS_TOP)  ? -180.0f : 180.0f;
                 } else {
                     menu.open = 0;
                 }
@@ -1424,44 +1560,56 @@ int main(void) {
             }
         }
 
+        int is_v = (dock_pos == POS_LEFT || dock_pos == POS_RIGHT);
         int pinned_cnt = count_pinned(icons, icon_count);
         int has_div = (pinned_cnt > 0 && pinned_cnt < icon_count);
-        float target_pill_w = icon_count * icon_base + (icon_count - 1) * icon_gap +
-                              (has_div ? div_gap : 0.0f) + pill_pad_x * 2.0f;
-        step_spring(&cur_pill_w, &pill_w_v, target_pill_w, 260.0f, 22.0f, dt);
+        float target_pill_len = icon_count * icon_base + (icon_count - 1) * icon_gap +
+                                (has_div ? div_gap : 0.0f) + pill_pad_x * 2.0f;
+        step_spring(&cur_pill_len, &pill_len_v, target_pill_len, 260.0f, 22.0f, dt);
 
-        /* Smooth spring auto-hide (leaves a subtle trigger edge at screen bottom) */
-        float hide_target = (autohide && !cursor_inside && !menu.open && drag_idx < 0)
-                            ? (pill_h + 18.0f) : 0.0f;
-        step_spring(&hide_y, &hide_y_v, hide_target, 220.0f, 22.0f, dt);
-        int cur_win_y = win_y + (int)roundf(hide_y);
-        if (cur_win_y != last_win_y) {
-            XMoveWindow(dpy, win, win_x, cur_win_y);
-            last_win_y = cur_win_y;
-        }
+        float cur_pill_w = is_v ? pill_thick : cur_pill_len;
+        float cur_pill_h = is_v ? cur_pill_len : pill_thick;
 
-        /* Update X11 input shape so transparent areas above dock pass clicks through! */
-        if (fabsf(cur_pill_w - last_shape_w) > 3.0f || menu.open != last_shape_menu) {
-            update_input_region(dpy, win,
-                                pill_cx - cur_pill_w * 0.5f, pill_cy - pill_h * 0.5f,
-                                cur_pill_w, pill_h, &menu);
-            last_shape_w = cur_pill_w;
+        /* 100% off-screen spring auto-hide with a razor-thin 2px edge trigger strip */
+        int want_hidden = (autohide && !cursor_inside && !menu.open && drag_idx < 0);
+        float hide_target = want_hidden ? (pill_thick + 56.0f) : 0.0f;
+        step_spring(&hide_off, &hide_off_v, hide_target, 240.0f, 24.0f, dt);
+
+        float hide_dx = 0.0f, hide_dy = 0.0f;
+        if (dock_pos == POS_BOTTOM) hide_dy = hide_off;
+        else if (dock_pos == POS_TOP) hide_dy = -hide_off;
+        else if (dock_pos == POS_LEFT) hide_dx = -hide_off;
+        else hide_dx = hide_off;
+
+        float draw_cx = pill_cx + hide_dx;
+        float draw_cy = pill_cy + hide_dy;
+
+        /* Shrink XFixes input region to a 2px edge strip when hidden so bottom/side buttons stay clickable! */
+        if (fabsf(cur_pill_len - last_shape_w) > 3.0f || menu.open != last_shape_menu ||
+            want_hidden != last_shape_hidden || dock_pos != last_shape_pos) {
+            update_input_region(dpy, win, win_w, win_h, dock_pos,
+                                pill_cx - cur_pill_w * 0.5f, pill_cy - cur_pill_h * 0.5f,
+                                cur_pill_w, cur_pill_h, want_hidden, &menu);
+            last_shape_w = cur_pill_len;
             last_shape_menu = menu.open;
+            last_shape_hidden = want_hidden;
+            last_shape_pos = dock_pos;
         }
 
-        /* Smooth cursor tracking & velocity */
+        /* Smooth cursor tracking & velocity along main axis */
         smooth_cx += (cursor_x - smooth_cx) * clampf(dt * 18.0f, 0.0f, 1.0f);
         smooth_cy += (cursor_y - smooth_cy) * clampf(dt * 18.0f, 0.0f, 1.0f);
-        float raw_vx = (cursor_x - prev_cx) / dt;
-        prev_cx = cursor_x;
+        float cur_main = is_v ? cursor_y : cursor_x;
+        float raw_vx = (cur_main - prev_cx) / dt;
+        prev_cx = cur_main;
         cursor_vx += (raw_vx - cursor_vx) * clampf(dt * 14.0f, 0.0f, 1.0f);
 
         float speed = fabsf(cursor_vx);
-        int in_dock_band = cursor_inside && !menu.open &&
-                           cursor_y > pill_cy - pill_h * 1.15f &&
-                           cursor_y < pill_cy + pill_h * 0.95f &&
+        int in_dock_band = cursor_inside && !menu.open && !want_hidden &&
                            cursor_x > pill_cx - cur_pill_w * 0.56f &&
-                           cursor_x < pill_cx + cur_pill_w * 0.56f;
+                           cursor_x < pill_cx + cur_pill_w * 0.56f &&
+                           cursor_y > pill_cy - cur_pill_h * 0.56f &&
+                           cursor_y < pill_cy + cur_pill_h * 0.56f;
 
         float target_active = (in_dock_band || drag_idx >= 0) ? 1.0f : 0.0f;
         cursor_active += (target_active - cursor_active) * clampf(dt * 10.0f, 0.0f, 1.0f);
@@ -1471,10 +1619,11 @@ int main(void) {
 
         int hovered_idx = -1;
         float nearest = 9999.0f;
+        float axis_center = is_v ? pill_cy : pill_cx;
         if (in_dock_band || drag_idx >= 0) {
             for (int i = 0; i < icon_count; i++) {
-                float base_x = compute_slot_x(i, icon_count, pinned_cnt, pill_cx, step, div_gap);
-                float d = fabsf(cursor_x - base_x);
+                float base_s = compute_slot_x(i, icon_count, pinned_cnt, axis_center, step, div_gap);
+                float d = fabsf(cur_main - base_s);
                 if (d < nearest) {
                     nearest = d;
                     hovered_idx = i;
@@ -1483,40 +1632,41 @@ int main(void) {
         }
         if (hovered_idx >= 0) last_hovered_idx = hovered_idx;
 
-        /* Update per-icon springs (EXACT Phase 1 physics constants preserved) */
+        /* Update per-icon springs (horizontal or vertical with inward lift) */
         for (int i = 0; i < icon_count; i++) {
             DockIcon *ic = &icons[i];
-            float base_x = compute_slot_x(i, icon_count, pinned_cnt, pill_cx, step, div_gap);
+            float base_s = compute_slot_x(i, icon_count, pinned_cnt, axis_center, step, div_gap);
 
             float t_scale = 1.0f;
             float t_ox = 0.0f;
             float t_oy = 0.0f;
             float t_hover = 0.0f;
+            float lift_sign = (dock_pos == POS_TOP || dock_pos == POS_LEFT) ? 1.0f : -1.0f;
 
             if (ic->dragging) {
                 t_scale = 1.24f;
-                t_ox = ic->drag_x - base_x;
-                t_oy = -18.0f;
+                if (is_v) { t_oy = ic->drag_x - base_s; t_ox = lift_sign * 18.0f; }
+                else      { t_ox = ic->drag_x - base_s; t_oy = lift_sign * 18.0f; }
                 t_hover = 1.0f;
             } else if (in_dock_band) {
-                float dist = fabsf(cursor_x - base_x);
+                float dist = fabsf(cur_main - base_s);
                 float influence = expf(-(dist * dist) / (115.0f * 115.0f));
                 t_scale = 1.0f + influence * 0.34f;
-                t_oy = -influence * 18.0f;
+                float push = ((base_s < cur_main) ? -1.0f : 1.0f) * sinf(clampf(dist / 130.0f, 0.0f, 1.0f) * PI_F) * 14.0f;
+                if (is_v) { t_oy = push; t_ox = lift_sign * influence * 18.0f; }
+                else      { t_ox = push; t_oy = lift_sign * influence * 18.0f; }
                 t_hover = influence;
-                float dir = (base_x < cursor_x) ? -1.0f : 1.0f;
-                t_ox = dir * sinf(clampf(dist / 130.0f, 0.0f, 1.0f) * PI_F) * 14.0f;
             }
 
             float stretch = clampf(speed / 2200.0f, 0.0f, 0.24f) * t_hover;
-            float vert_bounce = clampf(fabsf(ic->oy_v) / 1400.0f, 0.0f, 0.20f);
-            float t_sx = 1.0f + stretch - vert_bounce * 0.65f;
+            float vert_bounce = clampf(fabsf(is_v ? ic->ox_v : ic->oy_v) / 1400.0f, 0.0f, 0.20f);
+            float t_sx = is_v ? (1.0f - stretch * 0.65f + vert_bounce) : (1.0f + stretch - vert_bounce * 0.65f);
             float t_sy = 1.0f / clampf(t_sx, 0.72f, 1.38f);
 
             step_spring(&ic->appear, &ic->appear_v, 1.0f, 240.0f, 18.0f, dt);
             step_spring(&ic->scale,  &ic->scale_v,  t_scale * ic->appear, 320.0f, 20.0f, dt);
-            step_spring(&ic->ox,     &ic->ox_v,     t_ox, ic->dragging ? 560.0f : 260.0f, ic->dragging ? 30.0f : 18.0f, dt);
-            step_spring(&ic->oy,     &ic->oy_v,     t_oy, 300.0f, 17.0f, dt);
+            step_spring(&ic->ox,     &ic->ox_v,     t_ox, (ic->dragging && !is_v) ? 560.0f : 260.0f, (ic->dragging && !is_v) ? 30.0f : 18.0f, dt);
+            step_spring(&ic->oy,     &ic->oy_v,     t_oy, (ic->dragging && is_v) ? 560.0f : 300.0f, (ic->dragging && is_v) ? 30.0f : 17.0f, dt);
             step_spring(&ic->sx,     &ic->sx_v,     t_sx, 400.0f, 16.0f, dt);
             step_spring(&ic->sy,     &ic->sy_v,     t_sy, 400.0f, 16.0f, dt);
             step_spring(&ic->hover,  &ic->hover_v,  t_hover, 280.0f, 22.0f, dt);
@@ -1527,11 +1677,12 @@ int main(void) {
         /* Update wavy liquid squircle lens */
         if (hovered_idx >= 0) {
             DockIcon *h = &icons[hovered_idx];
-            float target_lx = compute_slot_x(hovered_idx, icon_count, pinned_cnt, pill_cx, step, div_gap) + h->ox;
-            float target_ly = pill_cy + h->oy;
-            float stretch_w = clampf(fabsf(lens_vx) / 28.0f, 0.0f, 44.0f);
-            float target_lw = icon_base * h->scale + 18.0f + stretch_w;
-            float target_lh = icon_base * h->scale + 18.0f - stretch_w * 0.28f;
+            float slot = compute_slot_x(hovered_idx, icon_count, pinned_cnt, is_v ? draw_cy : draw_cx, step, div_gap);
+            float target_lx = is_v ? (draw_cx + h->ox) : (slot + h->ox);
+            float target_ly = is_v ? (slot + h->oy) : (draw_cy + h->oy);
+            float stretch_s = clampf(fabsf(is_v ? lens_vy : lens_vx) / 28.0f, 0.0f, 44.0f);
+            float target_lw = icon_base * h->scale + 18.0f + (is_v ? -stretch_s * 0.28f : stretch_s);
+            float target_lh = icon_base * h->scale + 18.0f + (is_v ? stretch_s : -stretch_s * 0.28f);
 
             step_spring(&lens_x, &lens_vx, target_lx, 260.0f, 16.0f, dt);
             step_spring(&lens_y, &lens_vy, target_ly, 260.0f, 18.0f, dt);
@@ -1570,9 +1721,9 @@ int main(void) {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, rs.tex_wall);
         glUniform1i(glGetUniformLocation(rs.prog_glass, "u_wallpaper"), 0);
-        glUniform2f(glGetUniformLocation(rs.prog_glass, "u_win_origin"), (float)win_x, (float)cur_win_y);
+        glUniform2f(glGetUniformLocation(rs.prog_glass, "u_win_origin"), (float)win_x, (float)win_y);
         glUniform2f(glGetUniformLocation(rs.prog_glass, "u_screen_size"), (float)screen_w, (float)screen_h);
-        glUniform4f(glGetUniformLocation(rs.prog_glass, "u_pill"), pill_cx, pill_cy, cur_pill_w * 0.5f, pill_h * 0.5f);
+        glUniform4f(glGetUniformLocation(rs.prog_glass, "u_pill"), draw_cx, draw_cy, cur_pill_w * 0.5f, cur_pill_h * 0.5f);
         glUniform1f(glGetUniformLocation(rs.prog_glass, "u_pill_radius"), pill_radius);
         glUniform1f(glGetUniformLocation(rs.prog_glass, "u_time"), elapsed);
         glUniform2f(glGetUniformLocation(rs.prog_glass, "u_cursor"), smooth_cx, smooth_cy);
@@ -1581,15 +1732,20 @@ int main(void) {
         glUniform1i(glGetUniformLocation(rs.prog_glass, "u_theme"), theme);
         draw_quad(&rs, rs.prog_glass, (float)win_w, (float)win_h, 0.0f, 0.0f, (float)win_w, (float)win_h);
 
-        /* Optional vertical glass divider between pinned and dynamic running apps */
+        /* Optional glass divider between pinned and dynamic running apps */
         if (has_div) {
-            float x_left = compute_slot_x(pinned_cnt - 1, icon_count, pinned_cnt, pill_cx, step, div_gap);
-            float x_right = compute_slot_x(pinned_cnt, icon_count, pinned_cnt, pill_cx, step, div_gap);
-            float div_x = (x_left + x_right) * 0.5f;
-            draw_ui_panel(&rs, (float)win_w, (float)win_h,
-                          div_x - 1.0f, pill_cy - pill_h * 0.30f, 2.0f, pill_h * 0.60f, 1.0f,
-                          1.0f, 1.0f, 1.0f, 0.28f,
-                          1.0f, 1.0f, 1.0f, 0.45f, 0.90f);
+            float d_left = compute_slot_x(pinned_cnt - 1, icon_count, pinned_cnt, is_v ? draw_cy : draw_cx, step, div_gap);
+            float d_right = compute_slot_x(pinned_cnt, icon_count, pinned_cnt, is_v ? draw_cy : draw_cx, step, div_gap);
+            float d_mid = (d_left + d_right) * 0.5f;
+            if (is_v) {
+                draw_ui_panel(&rs, (float)win_w, (float)win_h,
+                              draw_cx - pill_thick * 0.30f, d_mid - 1.0f, pill_thick * 0.60f, 2.0f, 1.0f,
+                              1.0f, 1.0f, 1.0f, 0.28f, 1.0f, 1.0f, 1.0f, 0.45f, 0.90f);
+            } else {
+                draw_ui_panel(&rs, (float)win_w, (float)win_h,
+                              d_mid - 1.0f, draw_cy - pill_thick * 0.30f, 2.0f, pill_thick * 0.60f, 1.0f,
+                              1.0f, 1.0f, 1.0f, 0.28f, 1.0f, 1.0f, 1.0f, 0.45f, 0.90f);
+            }
         }
 
         /* Pass 2: Squircle icons, running dots & crisp numeric pill badges */
@@ -1598,9 +1754,9 @@ int main(void) {
                 DockIcon *ic = &icons[i];
                 if ((pass == 0 && ic->dragging) || (pass == 1 && !ic->dragging)) continue;
 
-                float base_x = compute_slot_x(i, icon_count, pinned_cnt, pill_cx, step, div_gap);
-                float cx = base_x + ic->ox;
-                float cy = pill_cy + ic->oy;
+                float slot = compute_slot_x(i, icon_count, pinned_cnt, is_v ? draw_cy : draw_cx, step, div_gap);
+                float cx = is_v ? (draw_cx + ic->ox) : (slot + ic->ox);
+                float cy = is_v ? (slot + ic->oy) : (draw_cy + ic->oy);
                 float iw = icon_base * ic->scale * ic->sx;
                 float ih = icon_base * ic->scale * ic->sy;
 
@@ -1614,14 +1770,18 @@ int main(void) {
                 draw_quad(&rs, rs.prog_icon, (float)win_w, (float)win_h,
                           cx - iw * 0.5f, cy - ih * 0.5f, iw, ih);
 
-                /* Real running indicator dot */
+                /* Real running indicator dot aligned to outer edge */
                 if (ic->running) {
                     float dot_sz = ic->active ? 11.0f : 8.5f;
+                    float dx = cx - dot_sz * 0.5f;
+                    float dy = cy - dot_sz * 0.5f;
+                    if (dock_pos == POS_BOTTOM) dy = draw_cy + pill_thick * 0.5f - (ic->active ? 11.5f : 10.2f);
+                    else if (dock_pos == POS_TOP) dy = draw_cy - pill_thick * 0.5f + (ic->active ? 1.5f : 2.2f);
+                    else if (dock_pos == POS_LEFT) dx = draw_cx - pill_thick * 0.5f + (ic->active ? 1.5f : 2.2f);
+                    else dx = draw_cx + pill_thick * 0.5f - (ic->active ? 11.5f : 10.2f);
                     glUseProgram(rs.prog_dot);
                     glUniform1f(glGetUniformLocation(rs.prog_dot, "u_opacity"), ic->active ? 1.0f : 0.72f);
-                    draw_quad(&rs, rs.prog_dot, (float)win_w, (float)win_h,
-                              cx - dot_sz * 0.5f, pill_cy + pill_h * 0.5f - (ic->active ? 11.5f : 10.2f),
-                              dot_sz, dot_sz);
+                    draw_quad(&rs, rs.prog_dot, (float)win_w, (float)win_h, dx, dy, dot_sz, dot_sz);
                 }
 
                 /* Crisp variable-width numeric notification badge (like 94 / 369 in ref 1) */
@@ -1684,8 +1844,20 @@ int main(void) {
             float pad_w = 28.0f;
             float tip_w = tw + pad_w;
             float tip_h = 34.0f;
-            float tip_x = clampf(lens_x - tip_w * 0.5f, 12.0f, (float)win_w - tip_w - 12.0f);
-            float tip_y = pill_cy - pill_h * 0.5f - tip_h - 30.0f + (1.0f - tooltip_op) * 8.0f;
+            float tip_x = 0.0f, tip_y = 0.0f;
+            if (dock_pos == POS_BOTTOM) {
+                tip_x = clampf(lens_x - tip_w * 0.5f, 12.0f, (float)win_w - tip_w - 12.0f);
+                tip_y = draw_cy - cur_pill_h * 0.5f - tip_h - 30.0f + (1.0f - tooltip_op) * 8.0f;
+            } else if (dock_pos == POS_TOP) {
+                tip_x = clampf(lens_x - tip_w * 0.5f, 12.0f, (float)win_w - tip_w - 12.0f);
+                tip_y = draw_cy + cur_pill_h * 0.5f + 30.0f - (1.0f - tooltip_op) * 8.0f;
+            } else if (dock_pos == POS_LEFT) {
+                tip_x = draw_cx + cur_pill_w * 0.5f + 30.0f - (1.0f - tooltip_op) * 8.0f;
+                tip_y = clampf(lens_y - tip_h * 0.5f, 12.0f, (float)win_h - tip_h - 12.0f);
+            } else {
+                tip_x = draw_cx - cur_pill_w * 0.5f - tip_w - 30.0f + (1.0f - tooltip_op) * 8.0f;
+                tip_y = clampf(lens_y - tip_h * 0.5f, 12.0f, (float)win_h - tip_h - 12.0f);
+            }
             if (is_light) {
                 draw_ui_panel(&rs, (float)win_w, (float)win_h,
                               tip_x, tip_y, tip_w, tip_h, tip_h * 0.5f,
