@@ -56,7 +56,9 @@ It works out of the box across popular Linux distributions (Linux Mint, Ubuntu, 
 - **Clean Separate Context Menus**
   - **Right-click an icon:** `Open App` / `Focus Window`, `Pin` / `Unpin from Dock`, `Close App` (when running).
   - **Right-click empty dock space:** `Light Glass`, `Dark Glass`, `Aurora Glass`, `Auto-hide`, `Badges`, `Reload Icons`, `Quit Dock`.
-- **Smooth Spring Auto-Hide** — Slides cleanly out of the way when not hovered, keeping click-through transparency above the dock via `XFixes` input shaping.
+- **Flexible 4-Edge Positioning** — Place the dock on the **Bottom, Top, Left, or Right** edge of your screen (saved persistently; cycle with **`P`** or from the main dock menu).
+- **True 100% Auto-Hide + 2px Edge Trigger** — Slides completely off-screen when hidden and shrinks its `XFixes` input region to a razor-thin **2px strip** along the screen edge so bottom/side buttons and document lines always stay clickable.
+- **Windows 10/11 Source Port Included** — See [`windows/`](windows/README_WINDOWS.md) for the native Win32 + DWM + OpenGL port and startup helper script.
 
 ---
 
@@ -139,10 +141,32 @@ After installing, launch **AetherDock** from your **Applications Menu** or run `
 | `1` | Switch to **Light Glass** mode |
 | `2` | Switch to **Dark Glass** mode |
 | `3` | Switch to **Aurora Glass** mode |
-| `H` | Toggle smooth spring **Auto-hide** |
+| `P` | Cycle dock position (**Bottom → Top → Left → Right**) |
+| `H` | Toggle 100% **Auto-hide** (2px edge trigger) |
 | `B` | Toggle notification **Badges** |
 | `R` | Reload wallpaper & icon textures |
 | `Esc` / `Q` | Close menu or quit dock |
+
+---
+
+## Auto-Start Automatically on Login
+
+### On Linux
+- **If installed via `./install.sh`:**
+  ```bash
+  ./install.sh --autostart
+  ```
+- **If installed via `.deb` package:**
+  ```bash
+  mkdir -p ~/.config/autostart
+  cp /usr/share/applications/aetherdock.desktop ~/.config/autostart/
+  ```
+- **GUI Method (Linux Mint / Ubuntu / GNOME):** Open **Startup Applications** → click **+** → add `aetherdock`.
+
+### On Windows 10/11
+See [`windows/README_WINDOWS.md`](windows/README_WINDOWS.md) to build `aetherdock.exe`, then either:
+- Run `windows\install_startup_windows.bat` (adds a `HKCU\...\Run` entry; pass `--remove` to undo), **or**
+- Press **`Win + R`** → type `shell:startup` → put a shortcut to `aetherdock.exe` inside that folder.
 
 ---
 
